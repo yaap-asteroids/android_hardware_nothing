@@ -1,0 +1,52 @@
+//
+// Copyright (C) The LineageOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+cc_binary {
+    name: "android.hardware.vibrator.service.nothing-rt_ics",
+    vendor: true,
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+    relative_install_path: "hw",
+    init_rc: ["android.hardware.vibrator.service.nothing-rt_ics.rc"],
+    vintf_fragments: [
+        "android.hardware.vibrator.service.nothing-rt_ics.xml",
+    ],
+    srcs: [
+        "service.cpp",
+        "Vibrator.cpp",
+    ],
+    shared_libs: [
+        "libcutils",
+        "libutils",
+        "liblog",
+        "libbase",
+        "libbinder_ndk",
+        "android.hardware.vibrator-V2-ndk",
+    ] + select(soong_config_variable("nothing_vibrator", "enable_deps"), {
+        true: [
+            "libaacvibrator",
+            "libics_haptic",
+        ],
+        default: [],
+    }),
+}
+
+cc_test {
+    name: "nothing_vibrator_test",
+    vendor: true,
+    srcs: ["Vibrator.cpp", "tests/VibratorTest.cpp"],
+    local_include_dirs: ["."],
+    shared_libs: [
+        "libcutils",
+        "libutils",
+        "liblog",
+        "libbase",
+        "libbinder_ndk",
+        "android.hardware.vibrator-V2-ndk",
+    ],
+    test_suites: ["device-tests"],
+}

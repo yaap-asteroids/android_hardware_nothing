@@ -1,0 +1,14 @@
+extra_system_uid_app_domain(glyph_app)
+
+# Allow Glyph app to control glyph strips via LightsManager and generate audio animations
+allow glyph_app {
+    light_service
+    mediaextractor_service
+    mediametrics_service
+    mediaserver_service
+    virtual_device_native_service
+}:service_manager find;
+
+binder_call(glyph_app, system_server)
+binder_call(glyph_app, mediaextractor)
+binder_call(glyph_app, mediaserver)

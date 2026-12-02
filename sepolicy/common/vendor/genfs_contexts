@@ -1,0 +1,9 @@
+# Display
+genfscon proc /touchpanel u:object_r:vendor_proc_display:s0
+
+# Fingerprint
+genfscon proc /touchpanel/fod_mode         u:object_r:vendor_proc_fingerprint:s0
+genfscon sysfs /panel_feature/fp_status    u:object_r:vendor_sysfs_fingerprint:s0
+
+# Scheduler (Walt)
+genfscon proc /sys/walt u:object_r:proc_sched_walt:s0

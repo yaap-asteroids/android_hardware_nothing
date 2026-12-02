@@ -1,0 +1,5 @@
+# Allow the Glyph lights HAL to drive the aw20036 LED controller sysfs nodes.
+rw_dir_file(hal_light_default, vendor_sysfs_glyph)
+
+# Publish the factory shell color for the Glyph app.
+set_prop(hal_light_default, vendor_glyph_prop)

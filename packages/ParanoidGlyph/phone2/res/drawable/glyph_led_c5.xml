@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ SPDX-FileCopyrightText: Paranoid Android
+  ~ SPDX-License-Identifier: Apache-2.0
+  -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="105.43dp"
+    android:height="225dp"
+    android:viewportWidth="105.43"
+    android:viewportHeight="225">
+
+    <path
+        android:strokeColor="@color/preview_device_glyph"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M99.14,146.2C98.93,146.62 98.4,147.92 97.9,148.68C97.39,149.44 96.73,150.08 96.12,150.75C95.52,151.43 94.89,152.09 94.25,152.74C93.62,153.39 92.96,154.02 92.29,154.64C91.63,155.26 90.94,155.86 90.25,156.44C89.55,157.03 88.84,157.6 88.12,158.15C87.39,158.7 86.66,159.24 85.91,159.75C85.16,160.27 84.4,160.77 83.63,161.25C82.86,161.74 82.08,162.2 81.28,162.65C80.49,163.09 79.82,163.46 78.87,163.93C77.92,164.4 76.12,165.2 75.57,165.46" />
+
+</vector>

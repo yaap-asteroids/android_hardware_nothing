@@ -1,0 +1,20 @@
+# Charging
+type vendor_proc_power_supply, fs_type, proc_type;
+
+# Display
+type vendor_proc_display, fs_type, proc_type;
+
+# Fingerprint
+type vendor_proc_fingerprint, fs_type, proc_type;
+
+# NTF
+type vendor_ntf_file, file_type, dev_type;
+
+# LEDs
+type vendor_sysfs_leds, fs_type, sysfs_type;
+
+# Vibrator
+type vendor_sysfs_vibrator, fs_type, sysfs_type;
+
+# Walt
+type proc_sched_walt, fs_type, proc_type;
