@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <functional>
 #include <thread>
 
 #include <android-base/file.h>
