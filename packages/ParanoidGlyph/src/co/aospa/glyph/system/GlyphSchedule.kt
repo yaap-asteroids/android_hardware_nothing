@@ -149,7 +149,7 @@ class GlyphSchedule(
     private fun refresh() {
         val now = ZonedDateTime.now()
         val hours = if (preferences.scheduleMode == ScheduleMode.CUSTOM) hours(now) else emptyList()
-        val modes = ZenModesBackend.getInstance(context).modes
+        val modes = runCatching { ZenModesBackend.getInstance(context).modes }.getOrDefault(emptyList())
 
         val isScheduled =
             when (preferences.scheduleMode) {
