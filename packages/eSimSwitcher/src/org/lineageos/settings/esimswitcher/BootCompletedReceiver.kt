@@ -20,9 +20,26 @@ class BootCompletedReceiver : BroadcastReceiver() {
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_EUICC)
 
         setComponentEnabled(context, EsimSettingsActivity::class.java.name, hasEuicc)
+        setEuiccAppEnabled(context, hasEuicc)
 
         if (hasEuicc) {
             EsimController.getInstance(context).init()
+        }
+    }
+
+    // Google's eSIM app crashes on every boot when the phone has no eSIM.
+    private fun setEuiccAppEnabled(context: Context, enabled: Boolean) {
+        val newState =
+            if (enabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+
+        try {
+            context.packageManager.setApplicationEnabledSetting(EUICC_PACKAGE, newState, 0)
+        } catch (e: IllegalArgumentException) {
+            Log.d(TAG, "$EUICC_PACKAGE is not installed")
         }
     }
 
@@ -43,5 +60,6 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "NothingEsimBootReceiver"
+        private const val EUICC_PACKAGE = "com.google.android.euicc"
     }
 }
