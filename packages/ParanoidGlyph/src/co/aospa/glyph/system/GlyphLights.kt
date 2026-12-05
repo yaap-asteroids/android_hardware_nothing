@@ -175,10 +175,10 @@ class GlyphLights(context: Context, private val config: GlyphConfig) {
         )
     }
 
-    /** Turns a brightness into a color. The strips are white only. */
+    /** Turns a brightness into a color. The strips are white only; 0 avoids LightsService's Color.BLACK cache. */
     private fun colorOf(level: Float): Int {
         val channel = (level / config.maxBrightness * 255f).roundToInt().coerceIn(0, 255)
-        return Color.rgb(channel, channel, channel)
+        return if (channel == 0) 0 else Color.rgb(channel, channel, channel)
     }
 
     /** Turns a brightness into the state of a light. */
