@@ -97,16 +97,6 @@ static bool primitiveToEffect(CompositePrimitive p, uint32_t* id, int32_t* durat
     }
 }
 
-// Map a 0..1 level to RichTap prebaked strength tiers:
-// libaacvibrator quantizes strength into 0 (<70), 1 (70..89), and 2 (>=90).
-static int32_t levelToStrength(float level) {
-    level = std::clamp(level, 0.0f, 1.0f);
-    if (level <= 0.0f) return 0;
-    if (level <= 0.38f) return 45;
-    if (level <= 0.72f) return 78;
-    return RICHTAP_STRENGTH_MAX;
-}
-
 // The framework maps the user's intensity setting (low/medium/high) for
 // prebaked effects to EffectStrength LIGHT/MEDIUM/STRONG.
 static bool effectStrengthToRichtap(EffectStrength es, int32_t* strength) {
@@ -141,8 +131,8 @@ static int32_t setGain(uint8_t gain) {
     return aac_vibra_setAmplitude(gain);
 }
 
-// Play a prebaked transient with an explicit RichTap tier strength and scaled
-// hardware gain so both waveform envelope and LRA drive track the target feel.
+// Play a prebaked transient at the given RichTap strength tier and hardware
+// gain level (0..1, through the perceptual gain curve).
 static int32_t playTransient(uint32_t id, int32_t strength, float gainLevel) {
     setGain(levelToGain(gainLevel));
     return aac_vibra_looper_prebaked_effect(id, strength);
@@ -217,7 +207,7 @@ static bool sleepOrCanceled(int32_t ms, uint32_t gen) {
 // thread with clean gaps so RichTap never drops queued looper_on calls.
 static void playOnWindow(int32_t timeoutMs, float amplitude, uint32_t gen) {
     if (timeoutMs <= ON_TRANSIENT_MAX_MS) {
-        playTransient(RICHTAP_JND_EFFECT_CLICK, levelToStrength(amplitude), amplitude);
+        playTransient(RICHTAP_JND_EFFECT_CLICK, RICHTAP_STRENGTH_MAX, amplitude);
         return;
     }
 
@@ -503,7 +493,11 @@ ndk::ScopedAStatus Vibrator::compose(const std::vector<CompositeEffect>& composi
                 if (gComposeGen.load() != gen) return;
             }
             if (!primitiveToEffect(e.primitive, &id, &ms)) continue;
-            playTransient(id, levelToStrength(e.scale), e.scale);
+            // The framework's intensity scaling is already folded into e.scale;
+            // apply it once, through the gain curve. A zero scale is silent.
+            if (e.scale > 0.0f) {
+                playTransient(id, RICHTAP_STRENGTH_MAX, e.scale);
+            }
             usleep(ms * 1000);
         }
         if (callback != nullptr && gComposeGen.load() == gen) {
