@@ -24,6 +24,14 @@
 #define RICHTAP_JND_EFFECT_TICK 12297
 #define RICHTAP_STRENGTH_MAX 100
 
+// RichTap prebaked strength for each EffectStrength. libaacvibrator picks the
+// waveform tier from this value (<70, 70..89, >=90), so the user's low, medium
+// and high intensity settings each land on their own tier.
+// Values from LineageOS android_hardware_oplus aidl/vibrator/richtap.
+#define RICHTAP_LIGHT_STRENGTH 69
+#define RICHTAP_MEDIUM_STRENGTH 89
+#define RICHTAP_STRONG_STRENGTH 99
+
 #define DOUBLE_CLICK_GAP_MS 70
 #define DOUBLE_CLICK_DURATION_MS 88
 
@@ -99,19 +107,21 @@ static int32_t levelToStrength(float level) {
     return RICHTAP_STRENGTH_MAX;
 }
 
-// All discrete EffectStrength levels use full RichTap tier 2; LIGHT keeps
-// full pre-curve drive while MEDIUM uses continuous gain scaling below.
-static int32_t effectStrengthToStrength(EffectStrength es __unused) {
-    return RICHTAP_STRENGTH_MAX;
-}
-
-// Continuous perceptual gain scaling factor for EffectStrength.
-static float effectStrengthToScale(EffectStrength es) {
+// The framework maps the user's intensity setting (low/medium/high) for
+// prebaked effects to EffectStrength LIGHT/MEDIUM/STRONG.
+static bool effectStrengthToRichtap(EffectStrength es, int32_t* strength) {
     switch (es) {
-        case EffectStrength::MEDIUM: return 0.78f;
         case EffectStrength::LIGHT:
+            *strength = RICHTAP_LIGHT_STRENGTH;
+            return true;
+        case EffectStrength::MEDIUM:
+            *strength = RICHTAP_MEDIUM_STRENGTH;
+            return true;
         case EffectStrength::STRONG:
-        default:                     return 1.0f;
+            *strength = RICHTAP_STRONG_STRENGTH;
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -329,49 +339,37 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength es,
                                      const std::shared_ptr<IVibratorCallback>& callback,
                                      int32_t* _aidl_return) {
     uint32_t id;
-    float weight;
+    int32_t strength;
 
-    // Keep the effects distinct like Pixel tuning: ticks are the lighter
-    // tick waveform, clicks use full drive so the light, medium and hard settings
-    // have the most room between them.
+    *_aidl_return = 0;
+
     switch (effect) {
         case Effect::TICK:
-            id = RICHTAP_JND_EFFECT_TICK;
-            weight = 0.68f;
-            break;
         case Effect::TEXTURE_TICK:
             id = RICHTAP_JND_EFFECT_TICK;
-            weight = 0.52f;
             break;
         case Effect::CLICK:
         case Effect::DOUBLE_CLICK:
-            id = RICHTAP_JND_EFFECT_CLICK;
-            weight = 1.0f;
-            break;
         case Effect::POP:
-            id = RICHTAP_JND_EFFECT_CLICK;
-            weight = 0.76f;
-            break;
         case Effect::THUD:
-            id = RICHTAP_JND_EFFECT_CLICK;
-            weight = 0.95f;
-            break;
         case Effect::HEAVY_CLICK:
             id = RICHTAP_JND_EFFECT_CLICK;
-            weight = 1.0f;
             break;
         default:
             return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
     }
 
-    const int32_t tierStrength = effectStrengthToStrength(es);
-    const float strengthScale = effectStrengthToScale(es);
-    const float gainLevel = weight * strengthScale;
+    if (!effectStrengthToRichtap(es, &strength)) {
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+    }
+
+    // The strength tier alone sets the intensity; keep the hardware gain at
+    // full so it does not attenuate the tier a second time.
     const uint32_t gen = ++gPerformGen;
 
     updateF0();
 
-    int32_t ret = playTransient(id, tierStrength, gainLevel);
+    int32_t ret = playTransient(id, strength, 1.0f);
     if (ret < 0) {
         ALOGE("AAC perform failed: %d\n", ret);
         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_SERVICE_SPECIFIC));
@@ -381,7 +379,7 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength es,
         std::thread([=] {
             usleep(DOUBLE_CLICK_GAP_MS * 1000);
             if (gPerformGen.load() != gen) return;
-            playTransient(id, tierStrength, strengthScale);
+            playTransient(id, strength, 1.0f);
         }).detach();
         ret = DOUBLE_CLICK_DURATION_MS;
     }
