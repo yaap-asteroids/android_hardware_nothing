@@ -46,11 +46,9 @@
 #define PRIMITIVE_TICK_MS 12
 
 // Continuous on() windows shorter than this are played as a plain transient.
-#define ON_TRANSIENT_MAX_MS 100
-// Only ring/notification-length windows get the attack click before the
-// hold. Mid-size windows (app close, long press) hold without an attack
-// so they feel like one clean pulse instead of a double tap.
-#define ON_ATTACK_MIN_MS 400
+#define ON_TRANSIENT_MAX_MS 40
+// Ring-length windows (>= 700ms) get a rhythmic tap-pulse-hold pattern.
+#define ON_RHYTHMIC_MIN_MS 700
 // The framework sets the amplitude right after on(); wait this long for it.
 #define ON_AMPLITUDE_WAIT_MS 5
 
@@ -101,22 +99,17 @@ static int32_t levelToStrength(float level) {
     return RICHTAP_STRENGTH_MAX;
 }
 
-// Explicit tier mapping for discrete EffectStrength settings so every effect
-// stays above the weakest waveform and gain separates the levels.
-static int32_t effectStrengthToStrength(EffectStrength es) {
-    switch (es) {
-        case EffectStrength::LIGHT:  return 78;   // tier 1, tier 0 is too weak to feel
-        case EffectStrength::MEDIUM:
-        case EffectStrength::STRONG:
-        default:                     return RICHTAP_STRENGTH_MAX;  // tier 2
-    }
+// All discrete EffectStrength levels use full RichTap tier 2; LIGHT keeps
+// full pre-curve drive while MEDIUM uses continuous gain scaling below.
+static int32_t effectStrengthToStrength(EffectStrength es __unused) {
+    return RICHTAP_STRENGTH_MAX;
 }
 
 // Continuous perceptual gain scaling factor for EffectStrength.
 static float effectStrengthToScale(EffectStrength es) {
     switch (es) {
-        case EffectStrength::LIGHT:  return 0.45f;
         case EffectStrength::MEDIUM: return 0.78f;
+        case EffectStrength::LIGHT:
         case EffectStrength::STRONG:
         default:                     return 1.0f;
     }
@@ -184,37 +177,60 @@ static void updateContinuousF0() {
     }
 }
 
-// Short windows (every pulse of ring and notification waveforms) play as a
-// transient click, which is far crisper than a stub of continuous drive.
-// Longer windows get the click as an attack and hold with continuous drive.
-static void playOnWindow(int32_t timeoutMs, float amplitude) {
-    // Short window: a single crisp transient, nothing more.
+static void playContinuousWindow(int32_t durationMs, float amplitude) {
+    updateContinuousF0();
+    setGain(levelToGain(amplitude));
+    int32_t ret = aac_vibra_looper_on(durationMs);
+    if (ret < 0) {
+        ALOGE("AAC on hold failed: %d\n", ret);
+    }
+}
+
+static bool readAmplitudeIfActive(uint32_t gen, float* amplitude = nullptr) {
+    std::lock_guard<std::mutex> lock(gOnLock);
+    if (gOnGen != gen) return false;
+    if (amplitude != nullptr) *amplitude = gAmplitude;
+    return true;
+}
+
+static bool sleepOrCanceled(int32_t ms, uint32_t gen) {
+    // Poll in 10ms slices so off() or a new on() aborts promptly without waiting out the gap.
+    for (int32_t elapsed = 0; elapsed < ms; elapsed += 10) {
+        usleep(std::min(10, ms - elapsed) * 1000);
+        if (!readAmplitudeIfActive(gen)) return false;
+    }
+    return true;
+}
+
+// Short windows play as a crisp transient click; medium windows hold cleanly;
+// ring-length windows (>= 700ms) play a rhythmic tap-pulse-hold on a worker
+// thread with clean gaps so RichTap never drops queued looper_on calls.
+static void playOnWindow(int32_t timeoutMs, float amplitude, uint32_t gen) {
     if (timeoutMs <= ON_TRANSIENT_MAX_MS) {
         playTransient(RICHTAP_JND_EFFECT_CLICK, levelToStrength(amplitude), amplitude);
         return;
     }
 
-    int32_t holdMs = static_cast<int32_t>(timeoutMs * 1.10f);
-    int32_t ret = 0;
-    // Attack click only for ring/notification-length windows; a mid-size
-    // window (app close, long press) skips it so it is one clean pulse.
-    if (timeoutMs > ON_ATTACK_MIN_MS) {
-        ret = playTransient(RICHTAP_JND_EFFECT_CLICK, levelToStrength(amplitude), amplitude);
-        if (ret < 0) {
-            ALOGE("AAC on transient failed: %d\n", ret);
-            return;
-        }
-        if (holdMs <= ret) {
-            return;
-        }
+    if (timeoutMs < ON_RHYTHMIC_MIN_MS) {
+        playContinuousWindow(static_cast<int32_t>(timeoutMs * 1.10f), amplitude);
+        return;
     }
 
-    updateContinuousF0();
-    setGain(levelToGain(amplitude));
-    ret = aac_vibra_looper_on(holdMs - ret);
-    if (ret < 0) {
-        ALOGE("AAC on hold failed: %d\n", ret);
-    }
+    std::thread([timeoutMs, gen] {
+        // 80ms tap + 70ms gap + 200ms pulse + 70ms gap = 420ms, then hold the rest.
+        static constexpr int32_t kSteps[][2] = {{80, 150}, {200, 270}};
+        int32_t usedMs = 0;
+        float amp;
+        for (const auto& step : kSteps) {
+            if (!readAmplitudeIfActive(gen, &amp)) return;
+            playContinuousWindow(step[0], amp);
+            if (!sleepOrCanceled(step[1], gen)) return;
+            usedMs += step[1];
+        }
+
+        if (!readAmplitudeIfActive(gen, &amp)) return;
+        playContinuousWindow(static_cast<int32_t>((timeoutMs - usedMs) * 1.10f), amp);
+    }).detach();
 }
 
 Vibrator::Vibrator() {
@@ -296,7 +312,7 @@ ndk::ScopedAStatus Vibrator::on(int32_t timeoutMs,
             gOnPendingMs = 0;
             amplitude = gAmplitude;
         }
-        playOnWindow(timeoutMs, amplitude);
+        playOnWindow(timeoutMs, amplitude, gen);
     }).detach();
 
     if (callback != nullptr) {
@@ -395,15 +411,17 @@ ndk::ScopedAStatus Vibrator::setAmplitude(float amplitude) {
     }
 
     int32_t pendingMs;
+    uint32_t gen;
     {
         std::lock_guard<std::mutex> lock(gOnLock);
         gAmplitude = amplitude;
         pendingMs = gOnPendingMs;
+        gen = gOnGen;
         gOnPendingMs = 0;
     }
 
     if (pendingMs > 0) {
-        playOnWindow(pendingMs, amplitude);
+        playOnWindow(pendingMs, amplitude, gen);
         return ndk::ScopedAStatus::ok();
     }
 
