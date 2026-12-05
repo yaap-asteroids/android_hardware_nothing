@@ -138,6 +138,10 @@ static int32_t playTransient(uint32_t id, int32_t strength, float gainLevel) {
     return aac_vibra_looper_prebaked_effect(id, strength);
 }
 
+static bool isValidF0(float f0) {
+    return f0 >= SFDC_F0_MIN && f0 <= SFDC_F0_MAX;
+}
+
 static void updateF0() {
     if (!gSfdcReady) {
         return;
@@ -153,26 +157,32 @@ static void updateF0() {
         f0 = sfdc_get_continuous_f0();
     }
 
-    if (f0 >= SFDC_F0_MIN && f0 <= SFDC_F0_MAX) {
+    if (isValidF0(f0)) {
         aac_vibra_setting_f0(0, f0);
     }
+}
+
+// Continuous (steady-state) resonant frequency, falling back to the factory
+// calibration when SFDC has no live estimate yet.
+static bool getContinuousF0(float* f0) {
+    if (!gSfdcReady) {
+        return false;
+    }
+
+    *f0 = sfdc_get_continuous_f0();
+    if (!isValidF0(*f0)) {
+        *f0 = sfdc_get_manufactory_f0();
+    }
+
+    return isValidF0(*f0);
 }
 
 // Continuous line mode has no transient calibration of its own; driving it at
 // the transient-tuned frequency puts the LRA off resonance and makes its
 // output weak. Re-seed the plain continuous f0 before every continuous play.
 static void updateContinuousF0() {
-    if (!gSfdcReady) {
-        return;
-    }
-
-    float f0 = sfdc_get_continuous_f0();
-
-    if (f0 < SFDC_F0_MIN || f0 > SFDC_F0_MAX) {
-        f0 = sfdc_get_manufactory_f0();
-    }
-
-    if (f0 >= SFDC_F0_MIN && f0 <= SFDC_F0_MAX) {
+    float f0;
+    if (getContinuousF0(&f0)) {
         aac_vibra_setting_f0(0, f0);
     }
 }
@@ -256,7 +266,7 @@ Vibrator::Vibrator() {
     } else {
         gSfdcReady = true;
         float f0 = sfdc_get_manufactory_f0();
-        if (f0 >= SFDC_F0_MIN && f0 <= SFDC_F0_MAX) {
+        if (isValidF0(f0)) {
             aac_vibra_setting_f0(0, f0);
             ALOGI("seeded manufactory f0: %.1f\n", f0);
         }
@@ -266,9 +276,15 @@ Vibrator::Vibrator() {
 }
 
 ndk::ScopedAStatus Vibrator::getCapabilities(int32_t* _aidl_return) {
+    float f0;
+
     *_aidl_return = IVibrator::CAP_ON_CALLBACK | IVibrator::CAP_PERFORM_CALLBACK |
-                    IVibrator::CAP_AMPLITUDE_CONTROL | IVibrator::CAP_COMPOSE_EFFECTS |
-                    IVibrator::CAP_GET_RESONANT_FREQUENCY;
+                    IVibrator::CAP_AMPLITUDE_CONTROL | IVibrator::CAP_COMPOSE_EFFECTS;
+
+    // Only advertise what getResonantFrequency() can actually serve.
+    if (getContinuousF0(&f0)) {
+        *_aidl_return |= IVibrator::CAP_GET_RESONANT_FREQUENCY;
+    }
 
     return ndk::ScopedAStatus::ok();
 }
@@ -523,19 +539,9 @@ ndk::ScopedAStatus Vibrator::alwaysOnDisable(int32_t id __unused) {
 }
 
 ndk::ScopedAStatus Vibrator::getResonantFrequency(float* resonantFreqHz) {
-    if (!gSfdcReady) {
-        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_STATE));
+    if (!getContinuousF0(resonantFreqHz)) {
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
     }
-
-    float f0 = sfdc_get_continuous_f0();
-    if (f0 < SFDC_F0_MIN || f0 > SFDC_F0_MAX) {
-        f0 = sfdc_get_manufactory_f0();
-    }
-    if (f0 < SFDC_F0_MIN || f0 > SFDC_F0_MAX) {
-        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_STATE));
-    }
-
-    *resonantFreqHz = f0;
 
     return ndk::ScopedAStatus::ok();
 }
