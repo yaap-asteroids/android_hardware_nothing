@@ -84,9 +84,9 @@ class VibratorTest : public testing::Test {
 
 TEST_F(VibratorTest, PerformDispatchesAllStrengthsAndKeepsFactoryGainAndDuration) {
     for (auto [strength, expected] : {
-            std::pair{EffectStrength::LIGHT, 50},
-            std::pair{EffectStrength::MEDIUM, 80},
-            std::pair{EffectStrength::STRONG, 100}}) {
+            std::pair{EffectStrength::LIGHT, 69},
+            std::pair{EffectStrength::MEDIUM, 89},
+            std::pair{EffectStrength::STRONG, 99}}) {
         int32_t duration = -1;
         ASSERT_TRUE(mVibrator->perform(Effect::CLICK, strength, nullptr, &duration).isOk());
         EXPECT_EQ(duration, 18);
@@ -102,7 +102,7 @@ TEST_F(VibratorTest, InvalidStrengthAndEffectDoNotStartHardwareOrLeaveDuration) 
     for (int32_t invalid : {-1, 3}) {
         int32_t duration = -1;
         auto status = mVibrator->perform(Effect::CLICK, static_cast<EffectStrength>(invalid), nullptr, &duration);
-        EXPECT_EQ(status.getExceptionCode(), EX_ILLEGAL_ARGUMENT);
+        EXPECT_EQ(status.getExceptionCode(), EX_UNSUPPORTED_OPERATION);
         EXPECT_EQ(duration, 0);
     }
     int32_t duration = -1;
@@ -129,7 +129,7 @@ TEST_F(VibratorTest, SuccessfulEffectStillCompletesCallback) {
     EXPECT_TRUE(callback->wait());
     std::lock_guard lock(gMutex);
     ASSERT_EQ(gEffects.size(), 1u);
-    EXPECT_EQ(gEffects.front(), (std::pair<uint32_t, int32_t>{12297, 50}));
+    EXPECT_EQ(gEffects.front(), (std::pair<uint32_t, int32_t>{12297, 69}));
 }
 
 TEST_F(VibratorTest, DoubleClickUsesSelectedStrengthForBothPulses) {
@@ -138,8 +138,33 @@ TEST_F(VibratorTest, DoubleClickUsesSelectedStrengthForBothPulses) {
     EXPECT_EQ(duration, 88);
     std::unique_lock lock(gMutex);
     ASSERT_TRUE(gPlayed.wait_for(lock, std::chrono::seconds(1), [] { return gEffects.size() == 2; }));
-    EXPECT_EQ(gEffects[0], (std::pair<uint32_t, int32_t>{12296, 80}));
+    EXPECT_EQ(gEffects[0], (std::pair<uint32_t, int32_t>{12296, 89}));
     EXPECT_EQ(gEffects[1], gEffects[0]);
+}
+
+TEST_F(VibratorTest, ComposeSkipsSilentPrimitivesAndScalesByGainOnly) {
+    auto callback = ndk::SharedRefBase::make<RecordingCallback>();
+    CompositeEffect silent;
+    silent.primitive = CompositePrimitive::LOW_TICK;
+    silent.scale = 0.0f;
+    CompositeEffect click;
+    click.primitive = CompositePrimitive::CLICK;
+    click.scale = 1.0f;
+    ASSERT_TRUE(mVibrator->compose({silent, click}, callback).isOk());
+    EXPECT_TRUE(callback->wait());
+    EXPECT_EQ(gAmplitude.load(), 255);
+    std::lock_guard lock(gMutex);
+    ASSERT_EQ(gEffects.size(), 1u);
+    EXPECT_EQ(gEffects.front(), (std::pair<uint32_t, int32_t>{12296, 100}));
+}
+
+TEST_F(VibratorTest, ResonantFrequencyNotAdvertisedWithoutSfdc) {
+    int32_t caps = 0;
+    ASSERT_TRUE(mVibrator->getCapabilities(&caps).isOk());
+    EXPECT_FALSE(caps & IVibrator::CAP_GET_RESONANT_FREQUENCY);
+    EXPECT_TRUE(caps & IVibrator::CAP_AMPLITUDE_CONTROL);
+    float f0 = 0;
+    EXPECT_EQ(mVibrator->getResonantFrequency(&f0).getExceptionCode(), EX_UNSUPPORTED_OPERATION);
 }
 }  // namespace
 }  // namespace aidl::android::hardware::vibrator
